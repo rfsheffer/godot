@@ -438,6 +438,9 @@ private:
 		Vector3 follow_offset; // Added to the mouse-based motion after a follow, to keep it continuous.
 		Vector3 follow_camera_base; // Camera travel target = this + the objects' applied displacement.
 		Vector3 follow_camera_total; // How far the camera has travelled during this drag.
+		// Set once a follow has moved anything: the held mouse can end the drag where it was clicked,
+		// which would otherwise read as "nothing moved" and skip the undo step.
+		bool follow_moved = false;
 	} _edit;
 
 	Ref<View3DController> view_3d_controller;

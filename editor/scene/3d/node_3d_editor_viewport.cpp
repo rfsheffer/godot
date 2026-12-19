@@ -2613,7 +2613,7 @@ void Node3DEditorViewport::_sinput(const Ref<InputEvent> &p_event) {
 							se->gizmo->commit_subgizmos(ids, restore, false);
 							finish_transform();
 						} else {
-							if (_edit.original_mouse_pos != _edit.mouse_pos) {
+							if (_edit.original_mouse_pos != _edit.mouse_pos || _edit.follow_moved) {
 								commit_transform();
 							}
 						}
@@ -6470,6 +6470,7 @@ void Node3DEditorViewport::_follow_reset(const Point2 &p_mouse_pos) {
 	_edit.follow_offset = Vector3();
 	_edit.follow_camera_base = Vector3();
 	_edit.follow_camera_total = Vector3();
+	_edit.follow_moved = false;
 }
 
 // How far the objects actually move for a given (unsnapped, world space) translate motion.
@@ -6705,6 +6706,9 @@ void Node3DEditorViewport::update_transform(bool p_shift) {
 				// Move the camera by however far the objects actually moved (after snapping),
 				// then hold the mouse at the anchor so the objects stay under it.
 				const Vector3 target = _edit.follow_camera_base + _follow_applied_motion(world_motion, local_coords);
+				if (!world_motion.is_zero_approx()) {
+					_edit.follow_moved = true;
+				}
 				_follow_move_camera(target - _edit.follow_camera_total);
 				_edit.follow_camera_total = target;
 				if (_edit.mouse_pos != _edit.follow_anchor) {
