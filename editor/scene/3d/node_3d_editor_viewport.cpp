@@ -1398,6 +1398,7 @@ void Node3DEditorViewport::_update_name() {
 }
 
 void Node3DEditorViewport::_compute_edit(const Point2 &p_point) {
+	_follow_reset(p_point);
 	_edit.original_local = spatial_editor->are_local_coords_enabled();
 	_edit.click_ray = get_ray(p_point);
 	_edit.click_ray_pos = get_ray_pos(p_point);
@@ -6461,6 +6462,48 @@ void Node3DEditorViewport::apply_transform(Vector3 p_motion, double p_snap) {
 }
 
 // Update the current transform operation in response to an input.
+void Node3DEditorViewport::_follow_reset(const Point2 &p_mouse_pos) {
+	_edit.follow_active = false;
+	_edit.follow_anchor = p_mouse_pos;
+	_edit.follow_prev_mouse = p_mouse_pos;
+	_edit.follow_last_motion = Vector3();
+	_edit.follow_offset = Vector3();
+	_edit.follow_camera_base = Vector3();
+	_edit.follow_camera_total = Vector3();
+}
+
+// How far the objects actually move for a given (unsnapped, world space) translate motion.
+Vector3 Node3DEditorViewport::_follow_applied_motion(const Vector3 &p_world_motion, bool p_local_coords) const {
+	if (!spatial_editor->is_snap_enabled()) {
+		return p_world_motion;
+	}
+	const real_t snap = spatial_editor->get_translate_snap();
+	if (p_local_coords) {
+		const Basis basis = spatial_editor->get_gizmo_transform().basis;
+		Vector3 local = basis.inverse().xform(p_world_motion);
+		local.snapf(snap);
+		return basis.xform(local);
+	}
+	Vector3 snapped = p_world_motion;
+	snapped.snapf(snap);
+	return snapped;
+}
+
+// Slide the editor camera by a world offset at once, without smoothing.
+void Node3DEditorViewport::_follow_move_camera(const Vector3 &p_world_delta) {
+	if (p_world_delta.is_zero_approx()) {
+		return;
+	}
+	View3DController::Cursor &c = view_3d_controller->cursor;
+	c.pos_x += p_world_delta.x;
+	c.pos_y += p_world_delta.y;
+	c.pos_z += p_world_delta.z;
+	c.eye_pos_x += p_world_delta.x;
+	c.eye_pos_y += p_world_delta.y;
+	c.eye_pos_z += p_world_delta.z;
+	view_3d_controller->update_camera(0);
+}
+
 void Node3DEditorViewport::update_transform(bool p_shift) {
 	Vector3 ray_pos = get_ray_pos(_edit.mouse_pos);
 	Vector3 ray = get_ray(_edit.mouse_pos);
@@ -6607,12 +6650,42 @@ void Node3DEditorViewport::update_transform(bool p_shift) {
 				break;
 			}
 
-			Vector3 motion = intersection - click;
-			if (_edit.plane != TRANSFORM_VIEW) {
-				if (!plane_mv) {
-					motion = motion_mask.dot(motion) * motion_mask;
+			const bool axis_only = _edit.plane != TRANSFORM_VIEW && !plane_mv;
+			auto mask = [&](const Vector3 &p_v) {
+				return axis_only ? motion_mask.dot(p_v) * motion_mask : p_v;
+			};
+			auto hit = [&](const Point2 &p_screen, Vector3 &r_point) {
+				return plane.intersects_ray(get_ray_pos(p_screen), get_ray(p_screen), &r_point);
+			};
+
+			// Thievery: Shift-drag follow. Not for instant (G key) moves, which already wrap the mouse.
+			const bool follow = p_shift && !_edit.instant;
+			Vector3 motion;
+			if (follow) {
+				if (!_edit.follow_active) {
+					// Start following from where the mouse was, so nothing jumps.
+					_edit.follow_active = true;
+					_edit.follow_anchor = _edit.follow_prev_mouse;
+					_edit.follow_camera_base = _edit.follow_camera_total - _follow_applied_motion(_edit.follow_last_motion, local_coords);
 				}
+				Vector3 from, to;
+				motion = _edit.follow_last_motion;
+				if (hit(_edit.follow_anchor, from) && hit(_edit.mouse_pos, to)) {
+					motion += mask(to - from);
+				}
+			} else {
+				if (_edit.follow_active) {
+					// Back to normal dragging: carry on from where the follow left the objects.
+					_edit.follow_active = false;
+					Vector3 at_prev;
+					if (hit(_edit.follow_prev_mouse, at_prev)) {
+						_edit.follow_offset = _edit.follow_last_motion - mask(at_prev - click);
+					}
+				}
+				motion = mask(intersection - click) + _edit.follow_offset;
 			}
+			_edit.follow_last_motion = motion;
+			_edit.follow_prev_mouse = _edit.mouse_pos;
 
 			if (spatial_editor->is_snap_enabled()) {
 				snap = spatial_editor->get_translate_snap();
@@ -6621,11 +6694,27 @@ void Node3DEditorViewport::update_transform(bool p_shift) {
 			motion_snapped.snapf(snap);
 			// TRANSLATORS: Refers to changing the position of a node in the 3D editor.
 			set_message(vformat(TTR("Translating: %s"), vformat("%.*v", snap_step_decimals, motion_snapped)));
+			const Vector3 world_motion = motion;
 			if (local_coords) {
 				motion = spatial_editor->get_gizmo_transform().basis.inverse().xform(motion);
 			}
 
 			apply_transform(motion, snap);
+
+			if (follow) {
+				// Move the camera by however far the objects actually moved (after snapping),
+				// then hold the mouse at the anchor so the objects stay under it.
+				const Vector3 target = _edit.follow_camera_base + _follow_applied_motion(world_motion, local_coords);
+				_follow_move_camera(target - _edit.follow_camera_total);
+				_edit.follow_camera_total = target;
+				if (_edit.mouse_pos != _edit.follow_anchor) {
+					Input::get_singleton()->warp_mouse(surface->get_global_transform_with_canvas().xform(_edit.follow_anchor));
+					_edit.mouse_pos = _edit.follow_anchor;
+					_edit.follow_prev_mouse = _edit.follow_anchor;
+				}
+				// The anchored mouse no longer marks the motion: work out the rest of this follow from it.
+				_edit.follow_last_motion = world_motion;
+			}
 		} break;
 
 		case TRANSFORM_ROTATE: {

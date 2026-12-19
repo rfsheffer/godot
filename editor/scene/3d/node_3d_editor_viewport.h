@@ -427,6 +427,17 @@ private:
 		bool gizmo_initiated = false;
 
 		HashMap<Node3D *, Transform3D> children_original_globals;
+
+		// Thievery: Shift-drag while moving objects makes the view travel with them (as in Unreal).
+		// While following, the mouse is held at follow_anchor and each mouse movement moves the
+		// objects and the camera together, so the objects stay under the cursor.
+		bool follow_active = false;
+		Point2 follow_anchor; // Screen point (surface space) the mouse is held at while following.
+		Point2 follow_prev_mouse; // Mouse position at the previous update.
+		Vector3 follow_last_motion; // World motion (unsnapped) at the previous update.
+		Vector3 follow_offset; // Added to the mouse-based motion after a follow, to keep it continuous.
+		Vector3 follow_camera_base; // Camera travel target = this + the objects' applied displacement.
+		Vector3 follow_camera_total; // How far the camera has travelled during this drag.
 	} _edit;
 
 	Ref<View3DController> view_3d_controller;
@@ -529,6 +540,9 @@ private:
 	void commit_transform();
 	void apply_transform(Vector3 p_motion, double p_snap);
 	void update_transform(bool p_shift);
+	void _follow_reset(const Point2 &p_mouse_pos);
+	Vector3 _follow_applied_motion(const Vector3 &p_world_motion, bool p_local_coords) const;
+	void _follow_move_camera(const Vector3 &p_world_delta);
 	void update_transform_numeric();
 	void finish_transform();
 
